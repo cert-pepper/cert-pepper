@@ -10,21 +10,26 @@ Covers:
 
 from __future__ import annotations
 
-import pytest
 from sqlalchemy import text
 
+from cert_pepper.config import Settings
 from cert_pepper.db.connection import get_session
-from cert_pepper.models.content import ExamConfig, ExamDomain, ParsedQuestion, ParsedFlashcard, ParsedAcronym
 from cert_pepper.ingestion.loader import (
-    ingest_exam_config,
     get_domain_id,
-    ingest_questions,
-    ingest_flashcards,
     ingest_acronyms,
+    ingest_exam_config,
+    ingest_flashcards,
+    ingest_questions,
+    run_ingestion,
 )
-
-from tests.conftest import get_cert_id, get_user_id
-
+from cert_pepper.models.content import (
+    ExamConfig,
+    ExamDomain,
+    ParsedAcronym,
+    ParsedFlashcard,
+    ParsedQuestion,
+)
+from tests.conftest import get_cert_id
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -145,6 +150,74 @@ class TestIngestQuestions:
         async with get_session() as session:
             count = await ingest_questions(session, [])
         assert count == 0
+
+
+class TestRunIngestionDryRun:
+    async def test_counts_new_exam_yaml_domains_not_present_in_database(self, db, tmp_path):
+        content_root = tmp_path
+        (content_root / "practice-questions").mkdir()
+        (content_root / "flashcards").mkdir()
+        (content_root / "exam.yaml").write_text(
+            """\
+code: "NEW-006"
+name: "New Six Domain Exam"
+vendor: "CertPepper"
+domains:
+  - number: 6
+    name: "New Domain"
+    weight_pct: 100.0
+""",
+            encoding="utf-8",
+        )
+        (content_root / "practice-questions" / "domain6-practice.md").write_text(
+            """\
+# Domain 6 Practice Questions
+
+---
+
+**Q1.** Which option should dry-run count for a new domain?
+
+A) Skip it because the database has not been reconfigured
+B) Count it because exam.yaml defines domain 6
+C) Insert it during dry-run
+D) Rewrite it into domain 1
+
+<details><summary>Answer</summary>
+
+**B) Count it because exam.yaml defines domain 6**
+
+Dry-run should validate the selected content pack without requiring the exam to
+already exist in the database.
+
+</details>
+""",
+            encoding="utf-8",
+        )
+        (content_root / "flashcards" / "key-concepts.md").write_text(
+            "# Flashcards\n\n## Domain 6\n\n**Dry run** → Parse without writing.\n",
+            encoding="utf-8",
+        )
+        (content_root / "acronyms.md").write_text(
+            """\
+# Acronyms
+
+## Domain 6
+
+| Acronym | Full Term |
+|---------|-----------|
+| DRY | Dry Run Yield |
+""",
+            encoding="utf-8",
+        )
+
+        async with get_session() as session:
+            counts = await run_ingestion(
+                session,
+                Settings(content_root=content_root),
+                dry_run=True,
+            )
+
+        assert counts == {"questions": 1, "flashcards": 1, "acronyms": 1}
 
 
 # ---------------------------------------------------------------------------
@@ -438,10 +511,11 @@ class TestGetDomainIdScoped:
 
 class TestIngestExamConfigPassingScore:
     async def test_stores_passing_score(self, db):
+        from sqlalchemy import text
+
+        from cert_pepper.db.connection import get_session
         from cert_pepper.ingestion.loader import ingest_exam_config
         from cert_pepper.models.content import ExamConfig, ExamDomain
-        from cert_pepper.db.connection import get_session
-        from sqlalchemy import text
         exam = ExamConfig(
             code="TST-001",
             name="Test Exam",
@@ -461,10 +535,11 @@ class TestIngestExamConfigPassingScore:
         assert row[0] == 650
 
     async def test_stores_max_score(self, db):
+        from sqlalchemy import text
+
+        from cert_pepper.db.connection import get_session
         from cert_pepper.ingestion.loader import ingest_exam_config
         from cert_pepper.models.content import ExamConfig, ExamDomain
-        from cert_pepper.db.connection import get_session
-        from sqlalchemy import text
         exam = ExamConfig(
             code="TST-002",
             name="Test Exam 2",
@@ -485,13 +560,29 @@ class TestIngestExamConfigPassingScore:
 
     async def test_reingest_updates_passing_score(self, db):
         """Re-ingesting with a changed passing_score should update the stored value."""
+        from sqlalchemy import text
+
+        from cert_pepper.db.connection import get_session
         from cert_pepper.ingestion.loader import ingest_exam_config
         from cert_pepper.models.content import ExamConfig, ExamDomain
-        from cert_pepper.db.connection import get_session
-        from sqlalchemy import text
+
         domain = ExamDomain(number=1, name="D1", weight_pct=100.0)
-        exam_v1 = ExamConfig(code="TST-003", name="Exam", vendor="X", passing_score=700, max_score=900, domains=[domain])
-        exam_v2 = ExamConfig(code="TST-003", name="Exam", vendor="X", passing_score=650, max_score=900, domains=[domain])
+        exam_v1 = ExamConfig(
+            code="TST-003",
+            name="Exam",
+            vendor="X",
+            passing_score=700,
+            max_score=900,
+            domains=[domain],
+        )
+        exam_v2 = ExamConfig(
+            code="TST-003",
+            name="Exam",
+            vendor="X",
+            passing_score=650,
+            max_score=900,
+            domains=[domain],
+        )
         async with get_session() as session:
             await ingest_exam_config(session, exam_v1)
             await ingest_exam_config(session, exam_v2)

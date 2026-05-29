@@ -83,10 +83,16 @@ async def ingest_questions(
     questions: list[ParsedQuestion],
     dry_run: bool = False,
     cert_id: int | None = None,
+    valid_domain_numbers: set[int] | None = None,
 ) -> int:
     """Insert questions into DB. Returns count inserted."""
     count = 0
     for q in questions:
+        if dry_run and valid_domain_numbers is not None:
+            if q.domain_number in valid_domain_numbers:
+                count += 1
+            continue
+
         domain_id = await get_domain_id(session, q.domain_number, cert_id=cert_id)
         if domain_id is None:
             continue
@@ -184,10 +190,12 @@ async def run_ingestion(
     # Parse exam.yaml to get certification + domain config
     exam_yaml_path = settings.require_content_root() / "exam.yaml"
     cert_id: int | None = None
+    valid_domain_numbers: set[int] | None = None
 
     if exam_yaml_path.exists():
         from cert_pepper.ingestion.exam_yaml import parse_exam_yaml
         exam = parse_exam_yaml(exam_yaml_path)
+        valid_domain_numbers = {domain.number for domain in exam.domains}
         if not dry_run:
             cert_id = await ingest_exam_config(session, exam)
         else:
@@ -200,7 +208,13 @@ async def run_ingestion(
 
     # Questions
     questions = parse_all_questions(settings.questions_dir)
-    q_count = await ingest_questions(session, questions, dry_run=dry_run, cert_id=cert_id)
+    q_count = await ingest_questions(
+        session,
+        questions,
+        dry_run=dry_run,
+        cert_id=cert_id,
+        valid_domain_numbers=valid_domain_numbers,
+    )
 
     # Flashcards
     flashcards = parse_flashcards(settings.flashcards_path)
