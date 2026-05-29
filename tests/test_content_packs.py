@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class FakeEntryPoint:
@@ -13,7 +15,7 @@ class FakeEntryPoint:
         self._root = root
         self.dist = type("Dist", (), {"name": dist_name})()
 
-    def load(self):
+    def load(self) -> object:
         root = self._root
 
         def get_content_root() -> Path:
@@ -23,7 +25,7 @@ class FakeEntryPoint:
 
 
 class FailingLoadEntryPoint(FakeEntryPoint):
-    def load(self):
+    def load(self) -> object:
         raise RuntimeError("load should not be called")
 
 
@@ -154,3 +156,56 @@ def test_resolve_selected_content_root_requires_selection() -> None:
             configured_content_root=None,
             entry_points=[],
         )
+
+
+def test_settings_content_root_defaults_to_none(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from cert_pepper.config import Settings
+
+    monkeypatch.delenv("CONTENT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    settings = Settings()
+
+    assert settings.content_root is None
+
+
+def test_settings_requires_content_root_for_content_paths(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from cert_pepper.config import Settings
+
+    monkeypatch.delenv("CONTENT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    settings = Settings()
+
+    for path_property in (
+        "questions_dir",
+        "flashcards_path",
+        "acronyms_path",
+        "domains_dir",
+    ):
+        with pytest.raises(ValueError, match="CONTENT_ROOT is not configured"):
+            getattr(settings, path_property)
+
+
+@pytest.mark.asyncio
+async def test_run_ingestion_requires_content_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from cert_pepper.config import Settings
+    from cert_pepper.ingestion.loader import run_ingestion
+
+    monkeypatch.delenv("CONTENT_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    settings = Settings()
+    session = cast(AsyncSession, object())
+
+    with pytest.raises(ValueError, match="CONTENT_ROOT is not configured"):
+        await run_ingestion(session=session, settings=settings)

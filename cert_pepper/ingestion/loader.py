@@ -179,7 +179,7 @@ async def run_ingestion(
 ) -> dict[str, int]:
     """Parse all content files and insert into DB."""
     # Parse exam.yaml to get certification + domain config
-    exam_yaml_path = settings.content_root / "exam.yaml"
+    exam_yaml_path = settings.require_content_root() / "exam.yaml"
     cert_id: int | None = None
 
     if exam_yaml_path.exists():

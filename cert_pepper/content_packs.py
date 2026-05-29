@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 ENTRY_POINT_GROUP = "cert_pepper.content_packs"
 
@@ -34,7 +34,7 @@ def _entry_points() -> list[Any]:
     eps = metadata.entry_points()
     if hasattr(eps, "select"):
         return list(eps.select(group=ENTRY_POINT_GROUP))
-    return list(eps.get(ENTRY_POINT_GROUP, []))
+    return list(cast(Any, eps).get(ENTRY_POINT_GROUP, []))
 
 
 def _dist_name(entry_point: Any) -> str | None:
