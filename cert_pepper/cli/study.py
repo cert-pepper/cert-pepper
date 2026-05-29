@@ -17,7 +17,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from cert_pepper.db.connection import get_session
-from cert_pepper.db.exams import ExamChoice, match_exam_choices, resolve_cert_id, resolve_exam_selection
+from cert_pepper.db.exams import (
+    ExamChoice,
+    match_exam_choices,
+    resolve_cert_id,
+    resolve_exam_selection,
+)
 from cert_pepper.engine import fsrs, selector
 from cert_pepper.engine.bkt import BKTParams
 from cert_pepper.engine.bkt import update as bkt_update
