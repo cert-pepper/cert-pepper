@@ -259,6 +259,60 @@ class TestIngestAcronyms:
         assert row[1] == "Multi-Factor Authentication"
         assert row[2] == "Identity"
 
+    async def test_same_acronym_is_scoped_by_certification(self, db):
+        from tests.conftest import seed_certification
+
+        async with get_session() as session:
+            security_id = await seed_certification(
+                session,
+                code="SY0-701-ALT",
+                name="Security+ Alternate",
+            )
+            secot_id = await seed_certification(
+                session,
+                code="SOT-001",
+                name="SecOT+",
+            )
+            await ingest_acronyms(
+                session,
+                [
+                    ParsedAcronym(
+                        acronym="IOC",
+                        full_term="Indicator of Compromise",
+                        category="Security Operations",
+                    )
+                ],
+                cert_id=security_id,
+            )
+            await ingest_acronyms(
+                session,
+                [
+                    ParsedAcronym(
+                        acronym="IOC",
+                        full_term="Input/Output Controller",
+                        category="Operational Technology",
+                    )
+                ],
+                cert_id=secot_id,
+            )
+            await session.commit()
+
+        async with get_session() as session:
+            result = await session.execute(
+                text("""
+                    SELECT acronym, full_term, certification_id
+                    FROM acronyms
+                    WHERE acronym='IOC'
+                    ORDER BY certification_id
+                """)
+            )
+            rows = result.fetchall()
+
+        assert [(row[0], row[1], row[2]) for row in rows] == [
+            ("IOC", "Indicator of Compromise", security_id),
+            ("IOC", "Input/Output Controller", secot_id),
+        ]
+
     async def test_returns_zero_for_empty_list(self, db):
         async with get_session() as session:
             count = await ingest_acronyms(session, [])

@@ -66,11 +66,12 @@ CREATE TABLE IF NOT EXISTS flashcards (
 
 CREATE TABLE IF NOT EXISTS acronyms (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    acronym          TEXT NOT NULL UNIQUE,
+    acronym          TEXT NOT NULL,
     full_term        TEXT NOT NULL,
     category         TEXT NOT NULL DEFAULT '',
     certification_id INTEGER REFERENCES certifications(id),
-    created_at       DATETIME DEFAULT CURRENT_TIMESTAMP
+    created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(certification_id, acronym)
 );
 
 -- ============================================================

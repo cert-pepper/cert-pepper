@@ -278,14 +278,27 @@ async def lookup_acronym(acronym: str, exam_code: str | None = None) -> str:
 
     acr = acronym.upper().strip()
     async with get_session() as db:
+        params: dict[str, int | str] = {"acr": acr}
+        where = "UPPER(acronym)=:acr"
+        if exam_code is not None:
+            from cert_pepper.db.exams import resolve_cert_id
+
+            try:
+                cert_id = await resolve_cert_id(db, exam_code)
+            except ValueError as exc:
+                return json.dumps({"error": str(exc)})
+            where += " AND certification_id=:cert_id"
+            params["cert_id"] = cert_id
+
         result = await db.execute(
-            text("SELECT acronym, full_term, category FROM acronyms WHERE UPPER(acronym)=:acr"),
-            {"acr": acr},
+            text(f"SELECT acronym, full_term, category FROM acronyms WHERE {where}"),
+            params,
         )
         row = result.fetchone()
 
     if not row:
-        return json.dumps({"error": f"Acronym '{acr}' not found in database."})
+        scope = f" for exam '{exam_code}'" if exam_code else ""
+        return json.dumps({"error": f"Acronym '{acr}' not found{scope}."})
 
     return json.dumps({"acronym": row[0], "full_term": row[1], "category": row[2]})
 

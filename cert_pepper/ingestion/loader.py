@@ -158,8 +158,11 @@ async def ingest_acronyms(
         if not dry_run:
             await session.execute(
                 text("""
-                    INSERT OR REPLACE INTO acronyms (acronym, full_term, category, certification_id)
+                    INSERT INTO acronyms (acronym, full_term, category, certification_id)
                     VALUES (:acronym, :full_term, :category, :cert_id)
+                    ON CONFLICT(certification_id, acronym) DO UPDATE SET
+                        full_term=excluded.full_term,
+                        category=excluded.category
                 """),
                 {
                     "acronym": acr.acronym,
