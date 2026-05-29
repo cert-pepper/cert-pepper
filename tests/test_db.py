@@ -276,7 +276,7 @@ class TestMigrations:
         assert applied == []
 
     async def test_run_migrations_returns_names_on_legacy_db(self, tmp_path, monkeypatch):
-        """Legacy DB without certification_id → migration names returned."""
+        """Legacy DB missing newer columns → migration names returned."""
         from pathlib import Path
 
         db_path = tmp_path / "legacy2.db"
@@ -299,7 +299,7 @@ class TestMigrations:
 
         applied = await _run_migrations()
 
-        assert len(applied) == 6
+        assert len(applied) == 7
         assert all(isinstance(name, str) for name in applied)
 
         await engine.dispose()
