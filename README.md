@@ -40,7 +40,7 @@ uv sync
 
 # Set up a database and install a content pack
 uv run cert-pepper db init
-uv pip install -e ../cert-pepper-content-security-plus
+uv pip install git+https://github.com/cert-pepper/cert-pepper-content-security-plus
 uv run cert-pepper content list
 uv run cert-pepper ingest --content security-plus
 uv run cert-pepper study --exam SY0-701
@@ -108,7 +108,7 @@ CertPepper core does not bundle full exam banks. Install a content pack, then
 ingest it:
 
 ```bash
-uv pip install -e ../cert-pepper-content-security-plus
+uv pip install git+https://github.com/cert-pepper/cert-pepper-content-security-plus
 uv run cert-pepper ingest --content security-plus
 ```
 

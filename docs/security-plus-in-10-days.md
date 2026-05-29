@@ -44,7 +44,7 @@ cd cert-pepper
 
 cp .env.example .env   # add ANTHROPIC_API_KEY for CLI AI explanations
 uv sync
-uv pip install -e ../cert-pepper-content-security-plus
+uv pip install git+https://github.com/cert-pepper/cert-pepper-content-security-plus
 uv run cert-pepper db init
 uv run cert-pepper ingest --content security-plus
 ```
@@ -74,7 +74,7 @@ Use this if you're not running Claude Code:
 ```bash
 cp .env.example .env
 uv sync
-uv pip install -e ../cert-pepper-content-security-plus
+uv pip install git+https://github.com/cert-pepper/cert-pepper-content-security-plus
 uv run cert-pepper db init
 uv run cert-pepper ingest --content security-plus
 ```

@@ -74,7 +74,7 @@ uv run cert-pepper --help
 
 # Database + ingestion (one-time setup)
 uv run cert-pepper db init
-uv pip install -e ../cert-pepper-content-security-plus
+uv pip install git+https://github.com/cert-pepper/cert-pepper-content-security-plus
 uv run cert-pepper ingest --content security-plus
 uv run cert-pepper ingest --content security-plus --dry-run
 
