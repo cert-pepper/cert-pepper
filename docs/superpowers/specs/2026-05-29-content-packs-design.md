@@ -208,9 +208,9 @@ repositories. Core tests should not depend on the large packs.
 - Do not make MCP-generated DB banks automatically write content pack files.
 - Do not bundle heavy question banks in the core Python wheel.
 
-## Open Decision
+## Alabama Permit Example
 
-The Alabama permit example is currently present but was not named in the user
-request. The recommended path is to treat it the same way as other non-fixture
-examples: move it to an optional content pack later, or remove it from core if
-it is not intended as a maintained CertPepper exam pack.
+The Alabama permit example is included in the conversion because the user
+confirmed that all examples should become optional content packs. It should
+move to `cert-pepper-content-alabama-permit` and should not remain in the
+core repo except as historical git history.
