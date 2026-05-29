@@ -22,6 +22,11 @@ class FakeEntryPoint:
         return get_content_root
 
 
+class FailingLoadEntryPoint(FakeEntryPoint):
+    def load(self):
+        raise RuntimeError("load should not be called")
+
+
 def test_discover_content_packs_loads_entry_point_roots(tmp_path: Path) -> None:
     from cert_pepper.content_packs import discover_content_packs
 
@@ -34,6 +39,28 @@ def test_discover_content_packs_loads_entry_point_roots(tmp_path: Path) -> None:
     assert packs["demo"].name == "demo"
     assert packs["demo"].root == root.resolve()
     assert packs["demo"].distribution == "fake-dist"
+
+
+def test_discover_content_packs_rejects_duplicate_entry_point_names(tmp_path: Path) -> None:
+    from cert_pepper.content_packs import ContentPackError, discover_content_packs
+
+    first_root = tmp_path / "first"
+    second_root = tmp_path / "second"
+    first_root.mkdir()
+    second_root.mkdir()
+
+    with pytest.raises(ContentPackError) as exc_info:
+        discover_content_packs(
+            [
+                FailingLoadEntryPoint("demo", first_root, dist_name="first-dist"),
+                FakeEntryPoint("demo", second_root, dist_name="second-dist"),
+            ]
+        )
+
+    message = str(exc_info.value)
+    assert "demo" in message
+    assert "first-dist" in message
+    assert "second-dist" in message
 
 
 def test_resolve_content_pack_returns_root(tmp_path: Path) -> None:
