@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import pytest
 from pathlib import Path
 
+import pytest
+
 from cert_pepper.ingestion.exam_yaml import parse_exam_yaml
-from cert_pepper.models.content import ExamConfig
 
 
 class TestParseExamYaml:
@@ -39,17 +39,13 @@ domains:
         assert config.domains[0].name == "Domain One"
         assert config.domains[0].weight_pct == 40.0
 
-    def test_parses_real_security_plus_yaml(self):
-        """Parse the actual exam.yaml in examples/security-plus/."""
-        from pathlib import Path
-        repo_root = Path(__file__).parent.parent
-        exam_yaml = repo_root / "examples" / "security-plus" / "exam.yaml"
-        if not exam_yaml.exists():
-            pytest.skip("examples/security-plus/exam.yaml not present")
+    def test_parses_minimal_fixture_yaml(self):
+        """Parse the minimal fixture exam.yaml shipped for parser tests."""
+        exam_yaml = Path(__file__).parent / "fixtures" / "minimal-exam" / "exam.yaml"
 
         config = parse_exam_yaml(exam_yaml)
-        assert config.code == "SY0-701"
-        assert len(config.domains) == 5
+        assert config.code == "MIN-001"
+        assert len(config.domains) == 1
 
     def test_domain_weights_sum_to_100(self, tmp_path):
         yaml_text = """\

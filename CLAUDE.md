@@ -14,8 +14,8 @@ cert-pepper/
 │   ├── ai/               — Anthropic client + explainer
 │   └── db/               — SQLAlchemy async engine + schema
 ├── tests/                — pytest suite
-├── examples/
-│   └── security-plus/    — Security+ SY0-701 exam content (read-only input)
+├── tests/fixtures/minimal-exam/
+│   └── ...               — tiny parser fixture, not a bundled bank
 ├── docs/
 │   ├── security-plus-in-10-days.md — 10-day Security+ study guide
 │   └── content-format.md — Format spec for exam content
@@ -24,7 +24,7 @@ cert-pepper/
 └── .env.example          — Config template
 ```
 
-All development happens in `cert_pepper/` and `tests/`. Content under `examples/` is never modified by the app — it is read-only input.
+All development happens in `cert_pepper/` and `tests/`. Full exam banks live in optional sibling content-pack repositories, not in the core repo.
 
 ## Question Bank Requests
 
@@ -74,8 +74,9 @@ uv run cert-pepper --help
 
 # Database + ingestion (one-time setup)
 uv run cert-pepper db init
-uv run cert-pepper ingest                           # parses examples/security-plus/ → SQLite
-uv run cert-pepper ingest --dry-run                 # parse only, no DB writes
+uv pip install -e ../cert-pepper-content-security-plus
+uv run cert-pepper ingest --content security-plus
+uv run cert-pepper ingest --content security-plus --dry-run
 
 # Study
 uv run cert-pepper study                            # adaptive, all domains
@@ -100,7 +101,7 @@ uv run mypy cert_pepper/
 
 ### Data flow
 ```
-examples/security-plus/  (or CONTENT_ROOT)
+installed content pack or explicit --content-root
     └─→ ingestion/ parsers
             └─→ SQLite (cert_pepper.db)
                     ├─→ CLI commands (Typer + Rich TUI)
