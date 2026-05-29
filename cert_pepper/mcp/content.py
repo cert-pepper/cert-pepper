@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
@@ -791,7 +791,7 @@ async def create_question_bank(
     It delegates to `setup_exam` and uses the same size tiers: lite, standard,
     and heavy.
     """
-    return await setup_exam(exam_name=exam_name, size=size, ctx=ctx)
+    return cast(str, await setup_exam(exam_name=exam_name, size=size, ctx=ctx))
 
 
 def serve() -> None:

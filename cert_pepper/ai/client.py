@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+from typing import Any, cast
 
 from cert_pepper.config import get_settings
 
@@ -102,7 +102,7 @@ def generate_text(
     for block in response.content:
         text = getattr(block, "text", None)
         if text:
-            return text
+            return cast(str, text)
 
     return str(response.content)
 
