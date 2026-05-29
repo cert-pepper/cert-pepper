@@ -673,16 +673,27 @@ async def setup_exam(
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
 
-    q = f"%{exam_name}%"
+    exam_query = exam_name.strip()
+    q = f"%{exam_query}%"
 
     async with get_session() as db:
         # ── Check for existing exam ──────────────────────────────────────────
         result = await db.execute(
             sql_text(
                 "SELECT id, code, name FROM certifications "
-                "WHERE LOWER(code) LIKE LOWER(:q) OR LOWER(name) LIKE LOWER(:q)"
+                "WHERE LOWER(code) LIKE LOWER(:q) "
+                "OR LOWER(name) LIKE LOWER(:q) "
+                "OR LOWER(:exam_query) LIKE '%' || LOWER(code) || '%' "
+                "OR LOWER(:exam_query) LIKE '%' || LOWER(name) || '%' "
+                "ORDER BY CASE "
+                "WHEN LOWER(code) = LOWER(:exam_query) THEN 0 "
+                "WHEN LOWER(name) = LOWER(:exam_query) THEN 1 "
+                "WHEN LOWER(:exam_query) LIKE '%' || LOWER(code) || '%' THEN 2 "
+                "WHEN LOWER(:exam_query) LIKE '%' || LOWER(name) || '%' THEN 3 "
+                "ELSE 4 END, id "
+                "LIMIT 1"
             ),
-            {"q": q},
+            {"q": q, "exam_query": exam_query},
         )
         row = result.fetchone()
 

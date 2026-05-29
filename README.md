@@ -164,7 +164,7 @@ The Security+ content pack provides a complete SY0-701 exam prep set:
 - 5 domains of notes
 - 135 flashcards
 - 228 practice questions across all 5 domains
-- 262 acronyms
+- 247 parsed acronym rows
 
 See [Security+ in 10 Days](docs/security-plus-in-10-days.md) for installation and a step-by-step guide.
 
