@@ -7,6 +7,7 @@ delegate AI calls to the MCP client — no ANTHROPIC_API_KEY required.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -18,6 +19,21 @@ from cert_pepper.db.connection import get_session, init_db
 from cert_pepper.models.content import Question
 
 mcp = FastMCP("cert-pepper-content")
+
+
+@dataclass(frozen=True)
+class _ExamSizeTier:
+    per_domain_floor: int
+    minimum_total_questions: int
+
+
+@dataclass(frozen=True)
+class _GenerationPlan:
+    size: str
+    per_domain_floor: int
+    minimum_total_questions: int
+    total_questions: int
+    domain_question_counts: dict[int, int]
 
 
 async def _load_question(db: AsyncSession, question_id: int) -> Question | None:
@@ -316,8 +332,13 @@ async def acronym_list() -> str:
     return json.dumps(data)
 
 
-_BATCHES_PER_DOMAIN = 3
 _QUESTIONS_PER_BATCH = 30
+_DEFAULT_EXAM_SIZE = "standard"
+_EXAM_SIZE_TIERS: dict[str, _ExamSizeTier] = {
+    "lite": _ExamSizeTier(per_domain_floor=20, minimum_total_questions=60),
+    "standard": _ExamSizeTier(per_domain_floor=50, minimum_total_questions=150),
+    "heavy": _ExamSizeTier(per_domain_floor=100, minimum_total_questions=500),
+}
 
 _EXAM_CONFIG_SYSTEM = """\
 You are a certification exam expert. Return ONLY valid JSON with no markdown fencing, \
@@ -377,6 +398,9 @@ _QUESTIONS_USER = """\
 Generate {n} practice questions (Q{start} through Q{end}) for:
   Exam:   {exam_name}
   Domain {domain_number}: {domain_name} ({weight_pct}% of exam)
+  Requested bank size: {size}
+  Target questions for this domain: {target_domain_questions}
+  Target total questions for this exam: {target_total_questions}
 {research_context}
 Focus on realistic exam-difficulty scenarios covering the full breadth of this domain.\
 """
@@ -416,6 +440,35 @@ Return only the bullet list.\
 """
 
 
+async def _generate_text(
+    user_text: str,
+    system_prompt: str,
+    max_tokens: int,
+    ctx: Context[Any, Any, Any] | None = None,
+) -> str:
+    """Generate text via MCP sampling when available, else use the local AI client."""
+    if ctx is not None:
+        result = await ctx.session.create_message(
+            messages=[
+                SamplingMessage(
+                    role="user",
+                    content=TextContent(type="text", text=user_text),
+                )
+            ],
+            system_prompt=system_prompt,
+            max_tokens=max_tokens,
+        )
+        return result.content.text if hasattr(result.content, "text") else str(result.content)
+
+    from cert_pepper.ai.client import generate_text
+
+    return generate_text(
+        system_prompt=system_prompt,
+        user_message=user_text,
+        max_tokens=max_tokens,
+    )
+
+
 def _strip_json_fences(text: str) -> str:
     """Remove optional ```json … ``` fences an LLM may wrap around JSON."""
     text = text.strip()
@@ -424,6 +477,79 @@ def _strip_json_fences(text: str) -> str:
         # drop first line (```json or ```) and last line (```)
         text = "\n".join(lines[1:-1]).strip()
     return text
+
+
+def _normalize_exam_size(size: str | None) -> str:
+    """Normalize an optional size tier, defaulting to standard."""
+    if size is None or not size.strip():
+        return _DEFAULT_EXAM_SIZE
+
+    normalized = size.strip().lower()
+    if normalized not in _EXAM_SIZE_TIERS:
+        options = ", ".join(_EXAM_SIZE_TIERS)
+        raise ValueError(f"Invalid size '{size}'. Valid options: {options}")
+    return normalized
+
+
+def _distribute_remainder_by_weight(
+    remainder: int, domains: list[Any]
+) -> dict[int, int]:
+    """Distribute extra questions by domain weight using largest remainders."""
+    if remainder <= 0:
+        return {int(domain.number): 0 for domain in domains}
+
+    raw_shares: list[tuple[float, int]] = []
+    allocated: dict[int, int] = {}
+    used = 0
+
+    for domain in domains:
+        exact = remainder * (float(domain.weight_pct) / 100.0)
+        whole = int(exact)
+        domain_number = int(domain.number)
+        raw_shares.append((exact - whole, domain_number))
+        allocated[domain_number] = whole
+        used += whole
+
+    for _, domain_number in sorted(raw_shares, key=lambda item: (-item[0], item[1])):
+        if used >= remainder:
+            break
+        allocated[domain_number] += 1
+        used += 1
+
+    return allocated
+
+
+def _build_generation_plan(domains: list[Any], size: str | None) -> _GenerationPlan:
+    """Resolve size tier into concrete per-domain and total targets."""
+    resolved_size = _normalize_exam_size(size)
+    tier = _EXAM_SIZE_TIERS[resolved_size]
+
+    domain_counts = {int(domain.number): tier.per_domain_floor for domain in domains}
+    remainder = max(0, tier.minimum_total_questions - sum(domain_counts.values()))
+
+    for domain_number, extra in _distribute_remainder_by_weight(remainder, domains).items():
+        domain_counts[domain_number] += extra
+
+    return _GenerationPlan(
+        size=resolved_size,
+        per_domain_floor=tier.per_domain_floor,
+        minimum_total_questions=tier.minimum_total_questions,
+        total_questions=sum(domain_counts.values()),
+        domain_question_counts=domain_counts,
+    )
+
+
+def _build_question_batches(
+    total_questions: int, batch_size: int = _QUESTIONS_PER_BATCH
+) -> list[tuple[int, int]]:
+    """Return inclusive question-number ranges for a domain's generation batches."""
+    batches: list[tuple[int, int]] = []
+    start = 1
+    while start <= total_questions:
+        end = min(start + batch_size - 1, total_questions)
+        batches.append((start, end))
+        start = end + 1
+    return batches
 
 
 async def _fetch_reddit_excerpts(exam_name: str, vendor: str) -> list[str]:
@@ -468,7 +594,9 @@ async def _fetch_reddit_excerpts(exam_name: str, vendor: str) -> list[str]:
 
 
 async def _build_research_context(
-    exam_name: str, vendor: str, ctx: Context[Any, Any, Any]
+    exam_name: str,
+    vendor: str,
+    ctx: Context[Any, Any, Any] | None = None,
 ) -> str:
     """Synthesize Reddit research into exam insights via MCP sampling.
 
@@ -480,22 +608,15 @@ async def _build_research_context(
             return ""
 
         excerpts_text = "\n\n".join(excerpts)
-        result = await ctx.session.create_message(
-            messages=[
-                SamplingMessage(
-                    role="user",
-                    content=TextContent(
-                        type="text",
-                        text=_RESEARCH_SYNTHESIS_USER.format(
-                            exam_name=exam_name, excerpts_text=excerpts_text
-                        ),
-                    ),
-                )
-            ],
+        bullets = await _generate_text(
+            user_text=_RESEARCH_SYNTHESIS_USER.format(
+                exam_name=exam_name,
+                excerpts_text=excerpts_text,
+            ),
             system_prompt=_RESEARCH_SYNTHESIS_SYSTEM,
             max_tokens=512,
+            ctx=ctx,
         )
-        bullets = result.content.text if hasattr(result.content, "text") else str(result.content)
         header = (
             "\nCommunity exam insights"
             " (incorporate these into question difficulty and distractors):\n"
@@ -506,23 +627,38 @@ async def _build_research_context(
 
 
 @mcp.tool()
-async def setup_exam(exam_name: str, ctx: Context[Any, Any, Any]) -> str:
+async def setup_exam(
+    exam_name: str, size: str | None = None, ctx: Context[Any, Any, Any] | None = None
+) -> str:
     """Prepare a full question bank for an exam.
 
     Checks if the exam already exists in the DB. If it does, returns a
     ready status with question count. If not, uses MCP sampling to:
     1. Generate the exam structure (code, name, vendor, domains + weights)
-    2. Generate ~90 practice questions per domain in batches of 30
+    2. Generate a tier-sized practice bank in batches of 30
     3. Insert everything into the DB
 
     exam_name: Natural language exam name, e.g. "CompTIA Security+ SY0-701",
                "CISSP", "AWS Solutions Architect Associate"
+    size: Optional bank size tier: lite, standard, or heavy. Defaults to standard.
+
+    This is the core MCP entrypoint behind requests like:
+    - "Set up a question bank for the CISSP exam"
+    - "Create a lite question bank for the Alabama driver's permit test"
+
+    Use this generation workflow for DB-backed exam setup. Do not author a new
+    `examples/` content pack unless the caller explicitly asks for local content files.
     """
     from sqlalchemy import text as sql_text
 
     from cert_pepper.ingestion.loader import ingest_exam_config, ingest_questions
     from cert_pepper.ingestion.questions import parse_questions_text
     from cert_pepper.models.content import ExamConfig, ExamDomain
+
+    try:
+        resolved_size = _normalize_exam_size(size)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
 
     q = f"%{exam_name}%"
 
@@ -552,30 +688,20 @@ async def setup_exam(exam_name: str, ctx: Context[Any, Any, Any]) -> str:
                 "status": "ready",
                 "exam_code": exam_code,
                 "exam_name": exam_full_name,
+                "size": resolved_size,
                 "question_count": question_count,
             })
 
-    # ── Exam not found — generate via MCP sampling ───────────────────────────
+    # ── Exam not found — generate via MCP sampling or local AI ───────────────
 
     # Step 1: generate exam config
-    config_result = await ctx.session.create_message(
-        messages=[
-            SamplingMessage(
-                role="user",
-                content=TextContent(
-                    type="text",
-                    text=_EXAM_CONFIG_USER.format(exam_name=exam_name),
-                ),
-            )
-        ],
+    raw_config = await _generate_text(
+        user_text=_EXAM_CONFIG_USER.format(exam_name=exam_name),
         system_prompt=_EXAM_CONFIG_SYSTEM,
         max_tokens=1024,
+        ctx=ctx,
     )
-    raw_json = _strip_json_fences(
-        config_result.content.text
-        if hasattr(config_result.content, "text")
-        else str(config_result.content)
-    )
+    raw_json = _strip_json_fences(raw_config)
 
     try:
         config_data = json.loads(raw_json)
@@ -602,6 +728,7 @@ async def setup_exam(exam_name: str, ctx: Context[Any, Any, Any]) -> str:
         return json.dumps({"error": f"Invalid exam config structure: {exc}", "raw": raw_json})
 
     # Step 2: insert config, then generate questions domain by domain
+    generation_plan = _build_generation_plan(exam_config.domains, resolved_size)
     research_context = await _build_research_context(exam_config.name, exam_config.vendor, ctx)
 
     total_inserted = 0
@@ -609,36 +736,27 @@ async def setup_exam(exam_name: str, ctx: Context[Any, Any, Any]) -> str:
         cert_id = await ingest_exam_config(db, exam_config)
 
         for domain in exam_config.domains:
-            for batch_idx in range(_BATCHES_PER_DOMAIN):
-                start = batch_idx * _QUESTIONS_PER_BATCH + 1
-                end = start + _QUESTIONS_PER_BATCH - 1
+            target_domain_questions = generation_plan.domain_question_counts[domain.number]
+            for start, end in _build_question_batches(target_domain_questions):
+                batch_size = end - start + 1
 
-                q_result = await ctx.session.create_message(
-                    messages=[
-                        SamplingMessage(
-                            role="user",
-                            content=TextContent(
-                                type="text",
-                                text=_QUESTIONS_USER.format(
-                                    n=_QUESTIONS_PER_BATCH,
-                                    start=start,
-                                    end=end,
-                                    exam_name=exam_config.name,
-                                    domain_number=domain.number,
-                                    domain_name=domain.name,
-                                    weight_pct=domain.weight_pct,
-                                    research_context=research_context,
-                                ),
-                            ),
-                        )
-                    ],
-                    system_prompt=_QUESTIONS_SYSTEM.format(n=_QUESTIONS_PER_BATCH),
+                raw_text = await _generate_text(
+                    user_text=_QUESTIONS_USER.format(
+                        n=batch_size,
+                        start=start,
+                        end=end,
+                        exam_name=exam_config.name,
+                        size=generation_plan.size,
+                        domain_number=domain.number,
+                        domain_name=domain.name,
+                        target_domain_questions=target_domain_questions,
+                        target_total_questions=generation_plan.total_questions,
+                        weight_pct=domain.weight_pct,
+                        research_context=research_context,
+                    ),
+                    system_prompt=_QUESTIONS_SYSTEM.format(n=batch_size),
                     max_tokens=8192,
-                )
-                raw_text = (
-                    q_result.content.text
-                    if hasattr(q_result.content, "text")
-                    else str(q_result.content)
+                    ctx=ctx,
                 )
                 parsed = parse_questions_text(raw_text, domain_number=domain.number)
                 inserted = await ingest_questions(db, parsed, cert_id=cert_id)
@@ -648,12 +766,32 @@ async def setup_exam(exam_name: str, ctx: Context[Any, Any, Any]) -> str:
         "status": "created",
         "exam_code": exam_config.code,
         "exam_name": exam_config.name,
+        "size": generation_plan.size,
         "question_count": total_inserted,
+        "target_question_count": generation_plan.total_questions,
         "domains": [
-            {"number": d.number, "name": d.name, "weight_pct": d.weight_pct}
+            {
+                "number": d.number,
+                "name": d.name,
+                "weight_pct": d.weight_pct,
+                "target_questions": generation_plan.domain_question_counts[d.number],
+            }
             for d in exam_config.domains
         ],
     })
+
+
+@mcp.tool()
+async def create_question_bank(
+    exam_name: str, size: str | None = None, ctx: Context[Any, Any, Any] | None = None
+) -> str:
+    """Create or reuse a DB-backed question bank for a named exam.
+
+    This alias exists so agents can map user phrasing directly to the MCP tool.
+    It delegates to `setup_exam` and uses the same size tiers: lite, standard,
+    and heavy.
+    """
+    return await setup_exam(exam_name=exam_name, size=size, ctx=ctx)
 
 
 def serve() -> None:
