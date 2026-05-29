@@ -162,21 +162,53 @@ async def ingest_acronyms(
     count = 0
     for acr in acronyms:
         if not dry_run:
-            await session.execute(
-                text("""
-                    INSERT INTO acronyms (acronym, full_term, category, certification_id)
-                    VALUES (:acronym, :full_term, :category, :cert_id)
-                    ON CONFLICT(certification_id, acronym) DO UPDATE SET
-                        full_term=excluded.full_term,
-                        category=excluded.category
-                """),
-                {
-                    "acronym": acr.acronym,
-                    "full_term": acr.full_term,
-                    "category": acr.category,
-                    "cert_id": cert_id,
-                },
-            )
+            params = {
+                "acronym": acr.acronym,
+                "full_term": acr.full_term,
+                "category": acr.category,
+                "cert_id": cert_id,
+            }
+            if cert_id is None:
+                existing = await session.execute(
+                    text("""
+                        SELECT id
+                        FROM acronyms
+                        WHERE certification_id IS NULL AND acronym = :acronym
+                        ORDER BY id
+                        LIMIT 1
+                    """),
+                    params,
+                )
+                existing_row = existing.fetchone()
+                if existing_row is None:
+                    await session.execute(
+                        text("""
+                            INSERT INTO acronyms
+                                (acronym, full_term, category, certification_id)
+                            VALUES (:acronym, :full_term, :category, :cert_id)
+                        """),
+                        params,
+                    )
+                else:
+                    await session.execute(
+                        text("""
+                            UPDATE acronyms
+                            SET full_term = :full_term, category = :category
+                            WHERE id = :id
+                        """),
+                        {**params, "id": existing_row[0]},
+                    )
+            else:
+                await session.execute(
+                    text("""
+                        INSERT INTO acronyms (acronym, full_term, category, certification_id)
+                        VALUES (:acronym, :full_term, :category, :cert_id)
+                        ON CONFLICT(certification_id, acronym) DO UPDATE SET
+                            full_term=excluded.full_term,
+                            category=excluded.category
+                    """),
+                    params,
+                )
         count += 1
     return count
 

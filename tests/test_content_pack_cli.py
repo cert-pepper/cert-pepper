@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -12,6 +13,11 @@ from cert_pepper.cli.main import app
 from cert_pepper.content_packs import ContentPack, ContentPackError
 
 runner = CliRunner()
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def plain_output(output: str) -> str:
+    return ANSI_RE.sub("", output)
 
 
 class AsyncSessionContext:
@@ -77,7 +83,9 @@ def test_ingest_rejects_content_and_content_root(tmp_path: Path) -> None:
     )
 
     assert result.exit_code != 0
-    assert "Use either --content or --content-root" in result.output
+    output = plain_output(result.output)
+    assert "Use either --content" in output
+    assert "or --content-root" in output
 
 
 def test_upgrade_skip_ingest_rejects_content_and_content_root(tmp_path: Path) -> None:
@@ -87,14 +95,19 @@ def test_upgrade_skip_ingest_rejects_content_and_content_root(tmp_path: Path) ->
     )
 
     assert result.exit_code != 0
-    assert "Use either --content or --content-root" in result.output
+    output = plain_output(result.output)
+    assert "Use either --content" in output
+    assert "or --content-root" in output
 
 
 def test_upgrade_skip_ingest_rejects_content() -> None:
     result = runner.invoke(app, ["upgrade", "--skip-ingest", "--content", "demo"])
 
     assert result.exit_code != 0
-    assert "--content cannot be used with --skip-ingest" in result.output
+    output = plain_output(result.output)
+    assert "--content" in output
+    assert "cannot be" in output
+    assert "used with --skip-ingest" in output
 
 
 def test_upgrade_skip_ingest_rejects_content_root(tmp_path: Path) -> None:
@@ -104,7 +117,10 @@ def test_upgrade_skip_ingest_rejects_content_root(tmp_path: Path) -> None:
     )
 
     assert result.exit_code != 0
-    assert "--content-root cannot be used with --skip-ingest" in result.output
+    output = plain_output(result.output)
+    assert "--content-root" in output
+    assert "cannot" in output
+    assert "be used with --skip-ingest" in output
 
 
 def test_upgrade_invalid_content_does_not_run_migrations() -> None:

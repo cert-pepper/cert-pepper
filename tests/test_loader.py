@@ -386,6 +386,44 @@ class TestIngestAcronyms:
             ("IOC", "Input/Output Controller", secot_id),
         ]
 
+    async def test_unscoped_acronym_reingest_updates_existing_row(self, db):
+        async with get_session() as session:
+            await ingest_acronyms(
+                session,
+                [
+                    ParsedAcronym(
+                        acronym="MFA",
+                        full_term="Multi-Factor Authentication",
+                        category="Identity",
+                    )
+                ],
+            )
+            await ingest_acronyms(
+                session,
+                [
+                    ParsedAcronym(
+                        acronym="MFA",
+                        full_term="Multifactor Authentication",
+                        category="Authentication",
+                    )
+                ],
+            )
+            await session.commit()
+
+        async with get_session() as session:
+            result = await session.execute(
+                text("""
+                    SELECT acronym, full_term, category
+                    FROM acronyms
+                    WHERE acronym='MFA' AND certification_id IS NULL
+                """)
+            )
+            rows = result.fetchall()
+
+        assert [(row[0], row[1], row[2]) for row in rows] == [
+            ("MFA", "Multifactor Authentication", "Authentication")
+        ]
+
     async def test_returns_zero_for_empty_list(self, db):
         async with get_session() as session:
             count = await ingest_acronyms(session, [])

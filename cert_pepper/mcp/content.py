@@ -278,8 +278,6 @@ async def lookup_acronym(acronym: str, exam_code: str | None = None) -> str:
 
     acr = acronym.upper().strip()
     async with get_session() as db:
-        params: dict[str, int | str] = {"acr": acr}
-        where = "UPPER(acronym)=:acr"
         if exam_code is not None:
             from cert_pepper.db.exams import resolve_cert_id
 
@@ -287,14 +285,48 @@ async def lookup_acronym(acronym: str, exam_code: str | None = None) -> str:
                 cert_id = await resolve_cert_id(db, exam_code)
             except ValueError as exc:
                 return json.dumps({"error": str(exc)})
-            where += " AND certification_id=:cert_id"
-            params["cert_id"] = cert_id
-
-        result = await db.execute(
-            text(f"SELECT acronym, full_term, category FROM acronyms WHERE {where}"),
-            params,
-        )
-        row = result.fetchone()
+            result = await db.execute(
+                text("""
+                    SELECT acronym, full_term, category
+                    FROM acronyms
+                    WHERE UPPER(acronym)=:acr AND certification_id=:cert_id
+                    ORDER BY id
+                """),
+                {"acr": acr, "cert_id": cert_id},
+            )
+            row = result.fetchone()
+        else:
+            result = await db.execute(
+                text("""
+                    SELECT a.acronym, a.full_term, a.category, c.code, c.name
+                    FROM acronyms a
+                    LEFT JOIN certifications c ON c.id = a.certification_id
+                    WHERE UPPER(a.acronym)=:acr
+                    ORDER BY c.code IS NULL, c.code, a.id
+                """),
+                {"acr": acr},
+            )
+            rows = result.fetchall()
+            if len(rows) > 1:
+                matches: list[dict[str, str]] = []
+                seen: set[str] = set()
+                for match in rows:
+                    exam_match_code = match[3] or "unscoped"
+                    if exam_match_code in seen:
+                        continue
+                    seen.add(exam_match_code)
+                    matches.append({
+                        "exam_code": exam_match_code,
+                        "exam_name": match[4] or "Unscoped content",
+                    })
+                return json.dumps({
+                    "error": (
+                        f"Acronym '{acr}' matches multiple exams. "
+                        "Pass exam_code to disambiguate."
+                    ),
+                    "matches": matches,
+                })
+            row = rows[0] if rows else None
 
     if not row:
         scope = f" for exam '{exam_code}'" if exam_code else ""
