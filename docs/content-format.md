@@ -124,7 +124,36 @@ If your exam has custom domain names, you can set them up by editing the domain 
 Test your content before importing:
 
 ```bash
-uv run cert-pepper ingest --dry-run
+uv run cert-pepper ingest --content-root /path/to/your-exam --dry-run
 ```
 
 This parses all files and reports counts without writing to the DB. If counts look wrong, check the file format against the rules above.
+
+---
+
+## Packaging As A Content Pack
+
+A content pack is a Python package that ships one content root and exposes it
+through the `cert_pepper.content_packs` entry point group.
+Packaged distributions must include the `content/` directory as package data
+or equivalent build backend configuration.
+
+```toml
+[project.entry-points."cert_pepper.content_packs"]
+security-plus = "cert_pepper_content_security_plus:get_content_root"
+```
+
+The function should return the package's content directory:
+
+```python
+from pathlib import Path
+
+def get_content_root() -> Path:
+    return Path(__file__).parent / "content"
+```
+
+Users ingest an installed pack with:
+
+```bash
+cert-pepper ingest --content security-plus
+```

@@ -38,10 +38,12 @@ git clone https://github.com/cert-pepper/cert-pepper.git && cd cert-pepper
 cp .env.example .env          # add ANTHROPIC_API_KEY for AI explanations
 uv sync
 
-# Set up a database and start studying
+# Set up a database and install a content pack
 uv run cert-pepper db init
-uv run cert-pepper ingest     # loads the bundled Security+ content
-uv run cert-pepper study
+uv pip install -e ../cert-pepper-content-security-plus
+uv run cert-pepper content list
+uv run cert-pepper ingest --content security-plus
+uv run cert-pepper study --exam SY0-701
 ```
 
 Or open the repo in **Claude Code** and ask it to generate a question bank for any exam:
@@ -100,20 +102,37 @@ For exam setup, the content server exposes two equivalent tools:
 
 Both tools accept size tiers `lite`, `standard`, and `heavy`. They create or reuse DB-backed question banks rather than writing content under `examples/`.
 
-## Adding Your Own Exam
+## Using Content Packs And Custom Content
 
-1. Create a content directory in CertPepper's [markdown format](docs/content-format.md).
-2. Set `CONTENT_ROOT=/path/to/your/content` in `.env`.
-3. Run `cert-pepper db init` and `cert-pepper ingest`.
+CertPepper core does not bundle full exam banks. Install a content pack, then
+ingest it:
 
-The `examples/security-plus/` directory is a complete reference implementation with 228 questions, 135 flashcards, and 262 acronyms.
+```bash
+uv pip install -e ../cert-pepper-content-security-plus
+uv run cert-pepper ingest --content security-plus
+```
+
+Installed packs can be inspected with:
+
+```bash
+uv run cert-pepper content list
+uv run cert-pepper content path security-plus
+uv run cert-pepper content installed
+```
+
+For local authored content, create a directory in CertPepper's markdown format
+and run:
+
+```bash
+uv run cert-pepper ingest --content-root /path/to/your/content
+```
 
 ## Configuration
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DB_PATH` | `./cert_pepper.db` | SQLite database path |
-| `CONTENT_ROOT` | `./examples/security-plus` | Root of your exam content |
+| `CONTENT_ROOT` | — | Optional root for local authored markdown content |
 | `ANTHROPIC_API_KEY` | — | Required for CLI AI explanations (`study`, `pregenerate`). Not needed in Claude Code. |
 | `HAIKU_MODEL` | `claude-haiku-4-5-20251001` | Model for AI explanations |
 | `SONNET_MODEL` | `claude-sonnet-4-6` | Model for MCP sampling |
@@ -132,8 +151,7 @@ cert-pepper/
 │   ├── ai/               — Anthropic client + explainer
 │   └── db/               — SQLAlchemy async engine + schema
 ├── tests/                — pytest suite
-├── examples/
-│   └── security-plus/    — Security+ SY0-701 exam content
+├── tests/fixtures/minimal-exam/ — tiny parser fixture, not a bundled bank
 └── docs/
     ├── security-plus-in-10-days.md — 10-day Security+ study guide
     └── content-format.md — Format spec for your own exam content
@@ -141,14 +159,14 @@ cert-pepper/
 
 ## Worked Example
 
-The `examples/security-plus/` directory contains a complete Security+ SY0-701 exam prep set:
+The Security+ content pack provides a complete SY0-701 exam prep set:
 
 - 5 domains of notes
 - 135 flashcards
 - 228 practice questions across all 5 domains
 - 262 acronyms
 
-See [Security+ in 10 Days](docs/security-plus-in-10-days.md) for a step-by-step guide.
+See [Security+ in 10 Days](docs/security-plus-in-10-days.md) for installation and a step-by-step guide.
 
 ## Contributing
 
