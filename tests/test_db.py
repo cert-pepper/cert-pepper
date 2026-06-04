@@ -299,8 +299,23 @@ class TestMigrations:
 
         applied = await _run_migrations()
 
-        assert len(applied) == 7
+        assert len(applied) == 8
         assert all(isinstance(name, str) for name in applied)
+        assert "scope acronyms unique by certification" in applied
+
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("""
+                    INSERT INTO acronyms (acronym, full_term, category, certification_id)
+                    VALUES
+                        ('IOC', 'Indicator of Compromise', 'Security', 1),
+                        ('IOC', 'Input/Output Controller', 'OT', 2)
+                """)
+            )
+            result = await conn.execute(
+                text("SELECT COUNT(*) FROM acronyms WHERE acronym='IOC'")
+            )
+            assert result.scalar() == 2
 
         await engine.dispose()
         _conn_module._engine = None

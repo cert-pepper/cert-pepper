@@ -278,14 +278,59 @@ async def lookup_acronym(acronym: str, exam_code: str | None = None) -> str:
 
     acr = acronym.upper().strip()
     async with get_session() as db:
-        result = await db.execute(
-            text("SELECT acronym, full_term, category FROM acronyms WHERE UPPER(acronym)=:acr"),
-            {"acr": acr},
-        )
-        row = result.fetchone()
+        if exam_code is not None:
+            from cert_pepper.db.exams import resolve_cert_id
+
+            try:
+                cert_id = await resolve_cert_id(db, exam_code)
+            except ValueError as exc:
+                return json.dumps({"error": str(exc)})
+            result = await db.execute(
+                text("""
+                    SELECT acronym, full_term, category
+                    FROM acronyms
+                    WHERE UPPER(acronym)=:acr AND certification_id=:cert_id
+                    ORDER BY id
+                """),
+                {"acr": acr, "cert_id": cert_id},
+            )
+            row = result.fetchone()
+        else:
+            result = await db.execute(
+                text("""
+                    SELECT a.acronym, a.full_term, a.category, c.code, c.name
+                    FROM acronyms a
+                    LEFT JOIN certifications c ON c.id = a.certification_id
+                    WHERE UPPER(a.acronym)=:acr
+                    ORDER BY c.code IS NULL, c.code, a.id
+                """),
+                {"acr": acr},
+            )
+            rows = result.fetchall()
+            if len(rows) > 1:
+                matches: list[dict[str, str]] = []
+                seen: set[str] = set()
+                for match in rows:
+                    exam_match_code = match[3] or "unscoped"
+                    if exam_match_code in seen:
+                        continue
+                    seen.add(exam_match_code)
+                    matches.append({
+                        "exam_code": exam_match_code,
+                        "exam_name": match[4] or "Unscoped content",
+                    })
+                return json.dumps({
+                    "error": (
+                        f"Acronym '{acr}' matches multiple exams. "
+                        "Pass exam_code to disambiguate."
+                    ),
+                    "matches": matches,
+                })
+            row = rows[0] if rows else None
 
     if not row:
-        return json.dumps({"error": f"Acronym '{acr}' not found in database."})
+        scope = f" for exam '{exam_code}'" if exam_code else ""
+        return json.dumps({"error": f"Acronym '{acr}' not found{scope}."})
 
     return json.dumps({"acronym": row[0], "full_term": row[1], "category": row[2]})
 
@@ -660,16 +705,27 @@ async def setup_exam(
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
 
-    q = f"%{exam_name}%"
+    exam_query = exam_name.strip()
+    q = f"%{exam_query}%"
 
     async with get_session() as db:
         # ── Check for existing exam ──────────────────────────────────────────
         result = await db.execute(
             sql_text(
                 "SELECT id, code, name FROM certifications "
-                "WHERE LOWER(code) LIKE LOWER(:q) OR LOWER(name) LIKE LOWER(:q)"
+                "WHERE LOWER(code) LIKE LOWER(:q) "
+                "OR LOWER(name) LIKE LOWER(:q) "
+                "OR LOWER(:exam_query) LIKE '%' || LOWER(code) || '%' "
+                "OR LOWER(:exam_query) LIKE '%' || LOWER(name) || '%' "
+                "ORDER BY CASE "
+                "WHEN LOWER(code) = LOWER(:exam_query) THEN 0 "
+                "WHEN LOWER(name) = LOWER(:exam_query) THEN 1 "
+                "WHEN LOWER(:exam_query) LIKE '%' || LOWER(code) || '%' THEN 2 "
+                "WHEN LOWER(:exam_query) LIKE '%' || LOWER(name) || '%' THEN 3 "
+                "ELSE 4 END, id "
+                "LIMIT 1"
             ),
-            {"q": q},
+            {"q": q, "exam_query": exam_query},
         )
         row = result.fetchone()
 

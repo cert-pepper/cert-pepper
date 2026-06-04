@@ -38,15 +38,15 @@ Passing score: **750 / 900** (~83%). Time limit: 90 minutes, 90 questions.
 # Install uv if needed
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Download latest release
-curl -L https://github.com/cert-pepper/cert-pepper/archive/refs/tags/v0.6.0.tar.gz | tar xz
-cd cert-pepper-0.6.0
-
-# git clone https://github.com/cert-pepper/cert-pepper.git
-# cd cert-pepper
+# Clone the current repo so content-pack support is available
+git clone https://github.com/cert-pepper/cert-pepper.git
+cd cert-pepper
 
 cp .env.example .env   # add ANTHROPIC_API_KEY for CLI AI explanations
 uv sync
+uv pip install git+https://github.com/cert-pepper/cert-pepper-content-security-plus
+uv run cert-pepper db init
+uv run cert-pepper ingest --content security-plus
 ```
 
 Open the repo in Claude Code. MCP servers start automatically (`.mcp.json` is already configured). Then ask Claude to set up your question bank:
@@ -69,16 +69,19 @@ Expected reply: 0 questions answered, no predicted score yet — that's correct.
 
 ### Alternative path — manual CLI
 
-Use this if you're not running Claude Code or want to bring your own exam content:
+Use this if you're not running Claude Code:
 
 ```bash
 cp .env.example .env
-# Set CONTENT_ROOT in .env to point at your exam content directory
+uv sync
+uv pip install git+https://github.com/cert-pepper/cert-pepper-content-security-plus
 uv run cert-pepper db init
-uv run cert-pepper ingest   # ingests whatever CONTENT_ROOT points to
+uv run cert-pepper ingest --content security-plus
 ```
 
-For the Security+ example content included in this repo, `CONTENT_ROOT` defaults to `examples/security-plus/`, which loads 228 questions, 135 flashcards, and 262 acronyms.
+For advanced local authoring, create a directory in CertPepper's markdown
+format and run `uv run cert-pepper ingest --content-root
+/path/to/your/content`.
 
 ---
 

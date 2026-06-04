@@ -1,7 +1,16 @@
 """Main Typer application entry point."""
 
+from pathlib import Path
 
 import typer
+
+from cert_pepper.config import Settings, get_settings
+from cert_pepper.content_packs import (
+    ContentPackError,
+    discover_content_packs,
+    resolve_content_pack,
+    resolve_selected_content_root,
+)
 
 app = typer.Typer(
     name="cert-pepper",
@@ -16,6 +25,93 @@ app.add_typer(db_app, name="db")
 
 goal_app = typer.Typer(help="Set and view your exam study goal.")
 app.add_typer(goal_app, name="goal")
+
+content_app = typer.Typer(help="Discover and inspect optional exam content packs.")
+app.add_typer(content_app, name="content")
+
+
+def _selected_settings(content: str | None, content_root: str | None) -> Settings:
+    base = get_settings()
+    selected_root = resolve_selected_content_root(
+        content=content,
+        content_root=Path(content_root) if content_root else None,
+        configured_content_root=base.content_root,
+    )
+    return base.model_copy(update={"content_root": selected_root})
+
+
+def _content_pack_error(exc: ContentPackError) -> typer.BadParameter:
+    return typer.BadParameter(str(exc))
+
+
+def _reject_conflicting_content_options(content: str | None, content_root: str | None) -> None:
+    if content and content_root:
+        raise _content_pack_error(
+            ContentPackError("Use either --content or --content-root, not both.")
+        )
+
+
+def _validate_upgrade_content_options(
+    *,
+    skip_ingest: bool,
+    content: str | None,
+    content_root: str | None,
+) -> None:
+    _reject_conflicting_content_options(content, content_root)
+    if skip_ingest and content:
+        raise _content_pack_error(ContentPackError("--content cannot be used with --skip-ingest."))
+    if skip_ingest and content_root:
+        raise _content_pack_error(
+            ContentPackError("--content-root cannot be used with --skip-ingest.")
+        )
+
+
+def _print_content_packs() -> None:
+    from rich.console import Console
+    from rich.table import Table
+
+    console = Console()
+    try:
+        packs = discover_content_packs()
+    except ContentPackError as exc:
+        raise _content_pack_error(exc) from exc
+
+    table = Table(title="Installed Content Packs", show_header=True)
+    table.add_column("Name", style="cyan")
+    table.add_column("Distribution", style="green")
+    table.add_column("Root")
+
+    for pack in packs.values():
+        table.add_row(pack.name, pack.distribution or "-", str(pack.root))
+
+    console.print(table)
+
+
+@content_app.command("list")
+def content_list() -> None:
+    """List installed content packs."""
+    _print_content_packs()
+
+
+@content_app.command("installed")
+def content_installed() -> None:
+    """Alias for content list."""
+    _print_content_packs()
+
+
+@content_app.command("path")
+def content_path(
+    name: str = typer.Argument(..., help="Installed content pack name."),
+) -> None:
+    """Print the root path for an installed content pack."""
+    from rich.console import Console
+
+    try:
+        pack = resolve_content_pack(name)
+    except ContentPackError as exc:
+        raise _content_pack_error(exc) from exc
+
+    Console().print(str(pack.root))
 
 
 @db_app.command("init")
@@ -47,8 +143,11 @@ def db_init(
 @app.command("ingest")
 def ingest(
     dry_run: bool = typer.Option(False, "--dry-run", help="Parse only, don't write to DB."),
+    content: str | None = typer.Option(
+        None, "--content", help="Installed content pack name, e.g. security-plus."
+    ),
     content_root: str | None = typer.Option(
-        None, "--content-root", help="Path to security-plus repo root."
+        None, "--content-root", help="Path to local exam content root."
     ),
 ) -> None:
     """Parse markdown study content and load into database."""
@@ -57,15 +156,14 @@ def ingest(
     from rich.console import Console
     from rich.table import Table
 
-    from cert_pepper.config import Settings, get_settings
     from cert_pepper.db.connection import get_session
     from cert_pepper.ingestion.loader import run_ingestion
 
     console = Console()
-    settings = get_settings()
-    if content_root:
-        from pathlib import Path
-        settings = Settings(content_root=Path(content_root))
+    try:
+        settings = _selected_settings(content, content_root)
+    except ContentPackError as exc:
+        raise _content_pack_error(exc) from exc
 
     console.print(f"[cyan]Ingesting content from: {settings.content_root}[/cyan]")
     if dry_run:
@@ -168,8 +266,11 @@ def progress(
 @app.command("upgrade")
 def upgrade(
     skip_ingest: bool = typer.Option(False, "--skip-ingest", help="Skip content re-ingestion."),
+    content: str | None = typer.Option(
+        None, "--content", help="Installed content pack name, e.g. security-plus."
+    ),
     content_root: str | None = typer.Option(
-        None, "--content-root", help="Override content root path."
+        None, "--content-root", help="Path to local exam content root."
     ),
 ) -> None:
     """Apply DB migrations and refresh study content. Safe to run on existing databases."""
@@ -178,20 +279,27 @@ def upgrade(
     from rich.console import Console
     from rich.table import Table
 
-    from cert_pepper.config import Settings, get_settings
     from cert_pepper.db.connection import get_session, init_db
     from cert_pepper.ingestion.loader import run_ingestion
 
     console = Console()
+    _validate_upgrade_content_options(
+        skip_ingest=skip_ingest,
+        content=content,
+        content_root=content_root,
+    )
+    settings: Settings | None = None
+    if not skip_ingest:
+        try:
+            settings = _selected_settings(content, content_root)
+        except ContentPackError as exc:
+            raise _content_pack_error(exc) from exc
+
     console.print("[cyan]Applying database migrations...[/cyan]")
     asyncio.run(init_db())
     console.print("[green]✓ Schema up to date[/green]")
 
-    if not skip_ingest:
-        settings = get_settings()
-        if content_root:
-            from pathlib import Path
-            settings = Settings(content_root=Path(content_root))
+    if settings is not None:
         console.print(f"[cyan]Re-ingesting content from: {settings.content_root}[/cyan]")
 
         async def _run() -> dict[str, int]:

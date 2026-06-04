@@ -1,0 +1,9 @@
+code: "MIN-001"
+name: "Minimal Fixture Exam"
+vendor: "CertPepper"
+passing_score: 70
+max_score: 100
+domains:
+  - number: 1
+    name: "Fixture Domain"
+    weight_pct: 100.0

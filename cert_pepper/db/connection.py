@@ -6,6 +6,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
@@ -139,7 +140,64 @@ async def _run_migrations() -> list[str]:
             except Exception as e:
                 if "duplicate column name" not in str(e).lower():
                     raise
+        if not await _acronym_uniqueness_is_cert_scoped(conn):
+            await _rebuild_acronyms_with_cert_scoped_uniqueness(conn)
+            applied.append("scope acronyms unique by certification")
     return applied
+
+
+async def _acronym_uniqueness_is_cert_scoped(conn: AsyncConnection) -> bool:
+    """Return whether acronyms has a unique index scoped by cert and acronym."""
+    result = await conn.execute(text("PRAGMA index_list(acronyms)"))
+    for row in result.fetchall():
+        is_unique = bool(row[2])
+        if not is_unique:
+            continue
+        index_name = str(row[1]).replace('"', '""')
+        index_info = await conn.execute(text(f'PRAGMA index_info("{index_name}")'))
+        columns = {str(info_row[2]) for info_row in index_info.fetchall()}
+        if columns == {"certification_id", "acronym"}:
+            return True
+    return False
+
+
+async def _rebuild_acronyms_with_cert_scoped_uniqueness(conn: AsyncConnection) -> None:
+    """Rebuild legacy acronyms tables that still enforce global acronym uniqueness."""
+    result = await conn.execute(text("PRAGMA table_info(acronyms)"))
+    existing_columns = {str(row[1]) for row in result.fetchall()}
+    cert_select = "certification_id" if "certification_id" in existing_columns else "NULL"
+    created_select = "created_at" if "created_at" in existing_columns else "CURRENT_TIMESTAMP"
+
+    await conn.execute(text("DROP TABLE IF EXISTS acronyms_new"))
+    await conn.execute(
+        text("""
+            CREATE TABLE acronyms_new (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                acronym          TEXT NOT NULL,
+                full_term        TEXT NOT NULL,
+                category         TEXT NOT NULL DEFAULT '',
+                certification_id INTEGER REFERENCES certifications(id),
+                created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(certification_id, acronym)
+            )
+        """)
+    )
+    await conn.execute(
+        text(f"""
+            INSERT INTO acronyms_new
+                (id, acronym, full_term, category, certification_id, created_at)
+            SELECT
+                id,
+                acronym,
+                full_term,
+                COALESCE(category, ''),
+                {cert_select},
+                {created_select}
+            FROM acronyms
+        """)
+    )
+    await conn.execute(text("DROP TABLE acronyms"))
+    await conn.execute(text("ALTER TABLE acronyms_new RENAME TO acronyms"))
 
 
 async def _seed_defaults() -> None:

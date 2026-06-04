@@ -17,10 +17,11 @@ cd cert-pepper
 cp .env.example .env
 uv sync
 uv run cert-pepper db init
-uv run cert-pepper ingest
+uv pip install git+https://github.com/cert-pepper/cert-pepper-content-security-plus
+uv run cert-pepper ingest --content security-plus
 ```
 
-This creates a working database with the bundled Security+ example content.
+This creates a working database with the optional Security+ content pack.
 
 2. Create a branch from `main`. Branch names must use one of these prefixes:
 
@@ -68,7 +69,7 @@ If you're adding practice questions or flashcards:
 
 - Follow the format spec in [docs/content-format.md](docs/content-format.md)
 - Never expand acronyms in answer options — use the bare acronym (e.g. `SOAR`, not `SOAR — Security Orchestration, Automation, and Response`)
-- Place content under `examples/<exam-name>/`
+- Place maintained banks in a separate `cert-pepper-content-<exam-name>` content pack
 
 ## Reporting Security Issues
 

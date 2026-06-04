@@ -182,6 +182,36 @@ class TestSetupExamExisting:
         assert result["exam_code"] == "SY0-701"
         assert result["size"] == "heavy"
 
+    async def test_combined_vendor_name_and_code_match_existing_exam(self, db):
+        """setup_exam reuses an exam when the prompt includes both name and code."""
+        from cert_pepper.db.connection import get_session
+        from cert_pepper.mcp.content import setup_exam
+        from tests.conftest import seed_certification, seed_domains_for_cert, seed_question
+
+        async with get_session() as session:
+            cert_id = await seed_certification(
+                session,
+                code="SY0-701",
+                name="CompTIA Security+",
+                vendor="CompTIA",
+            )
+            await seed_domains_for_cert(
+                session, cert_id, [(1, "General Security Concepts", 12.0)]
+            )
+            await seed_question(session, domain_number=1, number=1, cert_id=cert_id)
+
+        ctx = MagicMock()
+        ctx.session = AsyncMock()
+
+        result_str = await setup_exam("CompTIA Security+ SY0-701", size="heavy", ctx=ctx)
+        result = json.loads(result_str)
+
+        assert result["status"] == "ready"
+        assert result["exam_code"] == "SY0-701"
+        assert result["size"] == "heavy"
+        assert result["question_count"] == 1
+        ctx.session.create_message.assert_not_called()
+
     async def test_invalid_size_returns_error(self, db):
         from cert_pepper.mcp.content import setup_exam
 

@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     db_path: Path = Path("./cert_pepper.db")
 
     # Content root (path to security-plus repo root)
-    content_root: Path = Path("..")
+    content_root: Path | None = None
 
     # AI models
     haiku_model: str = "claude-haiku-4-5-20251001"
@@ -33,21 +33,29 @@ class Settings(BaseSettings):
     def db_url(self) -> str:
         return f"sqlite+aiosqlite:///{self.db_path}"
 
+    def require_content_root(self) -> Path:
+        if self.content_root is None:
+            raise ValueError(
+                "CONTENT_ROOT is not configured. Use --content, --content-root, "
+                "or set CONTENT_ROOT in your environment."
+            )
+        return self.content_root
+
     @property
     def questions_dir(self) -> Path:
-        return self.content_root / "practice-questions"
+        return self.require_content_root() / "practice-questions"
 
     @property
     def flashcards_path(self) -> Path:
-        return self.content_root / "flashcards" / "key-concepts.md"
+        return self.require_content_root() / "flashcards" / "key-concepts.md"
 
     @property
     def acronyms_path(self) -> Path:
-        return self.content_root / "acronyms.md"
+        return self.require_content_root() / "acronyms.md"
 
     @property
     def domains_dir(self) -> Path:
-        return self.content_root / "domains"
+        return self.require_content_root() / "domains"
 
 
 def get_settings() -> Settings:

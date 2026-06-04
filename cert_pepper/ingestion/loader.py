@@ -83,10 +83,16 @@ async def ingest_questions(
     questions: list[ParsedQuestion],
     dry_run: bool = False,
     cert_id: int | None = None,
+    valid_domain_numbers: set[int] | None = None,
 ) -> int:
     """Insert questions into DB. Returns count inserted."""
     count = 0
     for q in questions:
+        if dry_run and valid_domain_numbers is not None:
+            if q.domain_number in valid_domain_numbers:
+                count += 1
+            continue
+
         domain_id = await get_domain_id(session, q.domain_number, cert_id=cert_id)
         if domain_id is None:
             continue
@@ -156,18 +162,53 @@ async def ingest_acronyms(
     count = 0
     for acr in acronyms:
         if not dry_run:
-            await session.execute(
-                text("""
-                    INSERT OR REPLACE INTO acronyms (acronym, full_term, category, certification_id)
-                    VALUES (:acronym, :full_term, :category, :cert_id)
-                """),
-                {
-                    "acronym": acr.acronym,
-                    "full_term": acr.full_term,
-                    "category": acr.category,
-                    "cert_id": cert_id,
-                },
-            )
+            params = {
+                "acronym": acr.acronym,
+                "full_term": acr.full_term,
+                "category": acr.category,
+                "cert_id": cert_id,
+            }
+            if cert_id is None:
+                existing = await session.execute(
+                    text("""
+                        SELECT id
+                        FROM acronyms
+                        WHERE certification_id IS NULL AND acronym = :acronym
+                        ORDER BY id
+                        LIMIT 1
+                    """),
+                    params,
+                )
+                existing_row = existing.fetchone()
+                if existing_row is None:
+                    await session.execute(
+                        text("""
+                            INSERT INTO acronyms
+                                (acronym, full_term, category, certification_id)
+                            VALUES (:acronym, :full_term, :category, :cert_id)
+                        """),
+                        params,
+                    )
+                else:
+                    await session.execute(
+                        text("""
+                            UPDATE acronyms
+                            SET full_term = :full_term, category = :category
+                            WHERE id = :id
+                        """),
+                        {**params, "id": existing_row[0]},
+                    )
+            else:
+                await session.execute(
+                    text("""
+                        INSERT INTO acronyms (acronym, full_term, category, certification_id)
+                        VALUES (:acronym, :full_term, :category, :cert_id)
+                        ON CONFLICT(certification_id, acronym) DO UPDATE SET
+                            full_term=excluded.full_term,
+                            category=excluded.category
+                    """),
+                    params,
+                )
         count += 1
     return count
 
@@ -179,12 +220,14 @@ async def run_ingestion(
 ) -> dict[str, int]:
     """Parse all content files and insert into DB."""
     # Parse exam.yaml to get certification + domain config
-    exam_yaml_path = settings.content_root / "exam.yaml"
+    exam_yaml_path = settings.require_content_root() / "exam.yaml"
     cert_id: int | None = None
+    valid_domain_numbers: set[int] | None = None
 
     if exam_yaml_path.exists():
         from cert_pepper.ingestion.exam_yaml import parse_exam_yaml
         exam = parse_exam_yaml(exam_yaml_path)
+        valid_domain_numbers = {domain.number for domain in exam.domains}
         if not dry_run:
             cert_id = await ingest_exam_config(session, exam)
         else:
@@ -197,7 +240,13 @@ async def run_ingestion(
 
     # Questions
     questions = parse_all_questions(settings.questions_dir)
-    q_count = await ingest_questions(session, questions, dry_run=dry_run, cert_id=cert_id)
+    q_count = await ingest_questions(
+        session,
+        questions,
+        dry_run=dry_run,
+        cert_id=cert_id,
+        valid_domain_numbers=valid_domain_numbers,
+    )
 
     # Flashcards
     flashcards = parse_flashcards(settings.flashcards_path)
