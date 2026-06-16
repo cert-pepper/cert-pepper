@@ -28,7 +28,7 @@ dependencies = [
     "python-dotenv>=1.2.2",
     "pyyaml>=6.0.0",
     "httpx>=0.27.0",
-    "pyjwt>=2.12.0",  # CVE fix: transitive dep via mcp
+    "pyjwt>=2.13.0",  # CVE fix: transitive dep via mcp
 ]
 
 [project.urls]
